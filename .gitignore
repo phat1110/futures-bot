@@ -15,3 +15,7 @@ build/
 *.bat
 bot_output.txt
 bot_error.txt
+
+# API Keys & Config
+config/settings.py
+data/
