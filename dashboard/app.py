@@ -48,7 +48,7 @@ HISTORY_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 
 
 def calc_quality_score(sig, risk):
-    """Tinh quality_score cho moi signal (giong logic find_signals)"""
+    """Tinh quality_score cho moi signal - STRICT version"""
     score = sig.get("score", 0)
     direction = sig.get("direction", "")
     consensus = sig.get("consensus_pct", 0)
@@ -68,46 +68,54 @@ def calc_quality_score(sig, risk):
     mtf_adx = mtf.get("adx", 0)
     adx = ltf.get("adx", 0)
     rsi = ltf.get("rsi", 50)
+    stoch_k = ltf.get("stoch", {}).get("k", 50)
 
     qs = score
 
-    # Consensus
-    if consensus >= 85: qs += 20
-    elif consensus >= 80: qs += 15
-    elif consensus >= 75: qs += 10
-    elif consensus >= 70: qs += 5
+    # === BONUSES ===
 
-    # 3 TF
+    # Consensus
+    if consensus >= 90: qs += 15
+    elif consensus >= 85: qs += 12
+    elif consensus >= 80: qs += 10
+    elif consensus >= 75: qs += 7
+    elif consensus >= 70: qs += 3
+
+    # 3 TF alignment (RAT QUAN TRONG)
     if htf_d == direction and mtf_d == direction and ltf_d == direction:
         qs += 20
-    elif (htf_d == direction and mtf_d == direction) or (htf_d == direction and ltf_d == direction) or (mtf_d == direction and ltf_d == direction):
+    elif htf_d == direction and mtf_d == direction:
         qs += 10
+    elif htf_d == direction and ltf_d == direction:
+        qs += 8
+    elif mtf_d == direction and ltf_d == direction:
+        qs += 5
 
-    # ADX
-    adx_vals = [a for a in [htf_adx, mtf_adx, adx] if a > 0]
+    # ADX (chi tinh khi co gia tri > 0)
+    adx_vals = [a for a in [htf_adx, mtf_adx, adx] if a and a > 0]
     strong_adx = sum(1 for a in adx_vals if a >= 30)
     vstrong = sum(1 for a in adx_vals if a >= 45)
-    if vstrong >= 2: qs += 15
-    elif strong_adx >= 2: qs += 10
-    elif strong_adx >= 1: qs += 5
+    if vstrong >= 2: qs += 12
+    elif strong_adx >= 2: qs += 8
+    elif strong_adx >= 1: qs += 3
 
     # R:R
-    if rr >= 3.0: qs += 10
-    elif rr >= 2.5: qs += 5
+    if rr >= 3.0: qs += 8
+    elif rr >= 2.5: qs += 4
 
     # Regime
-    if direction == "long" and regime == "trending_up": qs += 10
-    elif direction == "short" and regime == "trending_down": qs += 10
+    if direction == "long" and regime == "trending_up": qs += 8
+    elif direction == "short" and regime == "trending_down": qs += 8
 
     # Funding
-    if direction == "short" and funding < 0: qs += 5
-    elif direction == "long" and funding > 0: qs += 5
+    if direction == "short" and funding < 0: qs += 3
+    elif direction == "long" and funding > 0: qs += 3
 
-    # Indicators
+    # Indicators count
     aligned = max(long_count, short_count)
-    if aligned >= 9: qs += 12
-    elif aligned >= 8: qs += 8
-    elif aligned >= 7: qs += 5
+    if aligned >= 9: qs += 8
+    elif aligned >= 8: qs += 5
+    elif aligned >= 7: qs += 3
 
     # EMA
     ema = ltf.get("ema", {})
@@ -131,12 +139,35 @@ def calc_quality_score(sig, risk):
         if direction == "short" and "THREE_BLACK_CROWS" in candles: qs += 3
         elif direction == "long" and "THREE_WHITE_SOLDIERS" in candles: qs += 3
 
-    # Penalties
-    if mtf_d != direction: qs -= 5
-    if direction == "long" and rsi > 70: qs -= 5
-    if direction == "short" and rsi < 30: qs -= 5
+    # === PENALTIES (can doi) ===
 
-    return qs
+    # MTF nguoc direction = BAD
+    if mtf_d != "neutral" and mtf_d != direction: qs -= 10
+    elif mtf_d != direction: qs -= 3
+
+    # HTF nguoc direction = VERY BAD
+    if htf_d != "neutral" and htf_d != direction: qs -= 15
+
+    # RSI overbought cho short / oversold cho long
+    if direction == "long" and rsi > 70: qs -= 8
+    elif direction == "long" and rsi > 65: qs -= 3
+    elif direction == "short" and rsi < 30: qs -= 8
+    elif direction == "short" and rsi < 35: qs -= 3
+
+    # Stoch overbought cho short / oversold cho long
+    if direction == "long" and stoch_k > 80: qs -= 8
+    elif direction == "long" and stoch_k > 70: qs -= 3
+    elif direction == "short" and stoch_k < 20: qs -= 8
+    elif direction == "short" and stoch_k < 30: qs -= 3
+
+    # ADX weak = trend khong manh
+    if not adx_vals or all(a < 20 for a in adx_vals): qs -= 5
+
+    # Regime nguoc direction
+    if direction == "long" and regime == "trending_down": qs -= 8
+    elif direction == "short" and regime == "trending_up": qs -= 8
+
+    return max(qs, 0)
 
 
 def get_quality_rating(qs):
@@ -478,7 +509,7 @@ def find_signals():
             if not multi_tf:
                 continue
 
-            # 2. Score >= 50 (toi thieu co quality)
+            # 2. Score >= 50
             if score < 50:
                 continue
 
@@ -491,18 +522,18 @@ def find_signals():
                 continue
 
             # 5. Regime alignment - KHONG nguoc trend
-            if direction == "long" and regime in ("trending_down", "sideway"):
+            if direction == "long" and regime in ("trending_down",):
                 continue
-            if direction == "short" and regime in ("trending_up", "sideway"):
-                continue
-
-            # 6. RSI hop ly (khong overbought/oversold cuc doan)
-            if direction == "long" and rsi > 78:
-                continue
-            if direction == "short" and rsi < 22:
+            if direction == "short" and regime in ("trending_up",):
                 continue
 
-            # 7. Stochastic khong overbought/oversold
+            # 6. RSI hop ly (KHONG overbought/oversold cuc doan)
+            if direction == "long" and rsi > 75:
+                continue
+            if direction == "short" and rsi < 25:
+                continue
+
+            # 7. Stochastic hop ly
             if direction == "long" and stoch_k > 85:
                 continue
             if direction == "short" and stoch_k < 15:
@@ -512,107 +543,93 @@ def find_signals():
             if htf_direction != "neutral" and htf_direction != direction:
                 continue
 
-            # ========== TINH DIEM CHAT LUONG ==========
+            # 9. MTF khong nguoc trend (chi bo qua neutral)
+            if mtf_direction != "neutral" and mtf_direction != direction:
+                continue
+
+            # ========== TINH DIEM CHAT LUONG (STRICT) ==========
             quality_score = score
             reasons = []
 
             # --- Consensus bonus ---
-            if consensus >= 85:
-                quality_score += 20
-                reasons.append("Consensus cuc cao")
+            if consensus >= 90:
+                quality_score += 15; reasons.append("Consensus cuc cao")
+            elif consensus >= 85:
+                quality_score += 12; reasons.append("Consensus rat cao")
             elif consensus >= 80:
-                quality_score += 15
-                reasons.append("Consensus rat cao")
+                quality_score += 10; reasons.append("Consensus cao")
             elif consensus >= 75:
-                quality_score += 10
-                reasons.append("Consensus cao")
+                quality_score += 7; reasons.append("Consensus on dinh")
             elif consensus >= 70:
-                quality_score += 5
-                reasons.append("Consensus on dinh")
+                quality_score += 3
 
-            # --- Multi-TF bonus ---
+            # --- Multi-TF bonus (RAT QUAN TRONG) ---
             all_same = (htf_direction == direction and mtf_direction == direction and ltf_direction == direction)
-            two_same = (htf_direction == direction and mtf_direction == direction) or \
-                       (htf_direction == direction and ltf_direction == direction) or \
-                       (mtf_direction == direction and ltf_direction == direction)
+            two_htf_mtf = (htf_direction == direction and mtf_direction == direction)
+            two_htf_ltf = (htf_direction == direction and ltf_direction == direction)
+            two_mtf_ltf = (mtf_direction == direction and ltf_direction == direction)
             if all_same:
-                quality_score += 20
-                reasons.append("3 TF dong thuan")
-            elif two_same:
-                quality_score += 10
-                reasons.append("2 TF dong thuan")
+                quality_score += 20; reasons.append("3 TF dong thuan")
+            elif two_htf_mtf:
+                quality_score += 10; reasons.append("HTF+MTF dong thuan")
+            elif two_htf_ltf:
+                quality_score += 8; reasons.append("HTF+LTF dong thuan")
+            elif two_mtf_ltf:
+                quality_score += 5; reasons.append("MTF+LTF dong thuan")
 
-            # --- ADX bonus (nhieu TF) ---
-            strong_adx_count = sum(1 for a in [htf_adx, mtf_adx, adx] if a >= 30)
-            very_strong_adx = sum(1 for a in [htf_adx, mtf_adx, adx] if a >= 45)
+            # --- ADX bonus (chi tinh khi > 0) ---
+            adx_vals = [a for a in [htf_adx, mtf_adx, adx] if a and a > 0]
+            strong_adx_count = sum(1 for a in adx_vals if a >= 30)
+            very_strong_adx = sum(1 for a in adx_vals if a >= 45)
             if very_strong_adx >= 2:
-                quality_score += 15
-                reasons.append("ADX cuc manh (2+ TF)")
+                quality_score += 12; reasons.append("ADX cuc manh")
             elif strong_adx_count >= 2:
-                quality_score += 10
-                reasons.append("ADX manh (2+ TF)")
+                quality_score += 8; reasons.append("ADX manh")
             elif strong_adx_count >= 1:
-                quality_score += 5
-                reasons.append("ADX manh")
+                quality_score += 3
 
             # --- R:R bonus ---
             if rr >= 3.0:
-                quality_score += 10
-                reasons.append("R:R cao")
+                quality_score += 8; reasons.append("R:R cao")
             elif rr >= 2.5:
-                quality_score += 5
-                reasons.append("R:R tot")
+                quality_score += 4; reasons.append("R:R tot")
 
             # --- Regime alignment bonus ---
             if direction == "long" and regime == "trending_up":
-                quality_score += 10
-                reasons.append("Uptrend")
+                quality_score += 8; reasons.append("Uptrend")
             elif direction == "short" and regime == "trending_down":
-                quality_score += 10
-                reasons.append("Downtrend")
+                quality_score += 8; reasons.append("Downtrend")
 
             # --- Funding rate bonus ---
             if direction == "short" and funding < 0:
-                quality_score += 5
-                reasons.append("Funding thuan SHORT")
+                quality_score += 3; reasons.append("Funding thuan SHORT")
             elif direction == "long" and funding > 0:
-                quality_score += 5
-                reasons.append("Funding thuan LONG")
-            elif direction == "short" and funding > 0.0005:
-                quality_score += 3
-                reasons.append("Funding cao (SHORT co the)")
+                quality_score += 3; reasons.append("Funding thuan LONG")
 
             # --- Indicator count bonus ---
             aligned = max(long_count, short_count)
             if aligned >= 9:
-                quality_score += 12
-                reasons.append(f"{aligned} indicators dong thuan")
+                quality_score += 8; reasons.append(f"{aligned} indicators dong thuan")
             elif aligned >= 8:
-                quality_score += 8
-                reasons.append(f"{aligned} indicators")
+                quality_score += 5; reasons.append(f"{aligned} indicators")
             elif aligned >= 7:
-                quality_score += 5
-                reasons.append(f"{aligned} indicators")
+                quality_score += 3
 
             # --- EMA alignment bonus ---
             ema_data = ltf.get("ema", {})
             if isinstance(ema_data, dict):
                 if direction == "long" and ema_data.get("ema_9", 0) > ema_data.get("ema_21", 0) > ema_data.get("ema_50", 0):
-                    quality_score += 5
-                    reasons.append("EMA Bullish aligned")
+                    quality_score += 5; reasons.append("EMA Bullish aligned")
                 elif direction == "short" and ema_data.get("ema_9", 0) < ema_data.get("ema_21", 0) < ema_data.get("ema_50", 0):
-                    quality_score += 5
-                    reasons.append("EMA Bearish aligned")
+                    quality_score += 5; reasons.append("EMA Bearish aligned")
 
             # --- Structure bonus ---
             structure = ltf.get("structure", {})
             if isinstance(structure, dict):
                 if direction == "short" and structure.get("bos_bearish"):
-                    quality_score += 5
-                    reasons.append("BOS Bearish")
+                    quality_score += 5; reasons.append("BOS Bearish")
                 elif direction == "long" and structure.get("bos_bullish"):
-                    quality_score += 5
-                    reasons.append("BOS Bullish")
+                    quality_score += 5; reasons.append("BOS Bullish")
                 if direction == "short" and structure.get("trend") == "downtrend":
                     quality_score += 3
                 elif direction == "long" and structure.get("trend") == "uptrend":
@@ -622,23 +639,52 @@ def find_signals():
             candles = ltf.get("candlestick", [])
             if isinstance(candles, list):
                 if direction == "short" and "THREE_BLACK_CROWS" in candles:
-                    quality_score += 3
-                    reasons.append("Three Black Crows")
+                    quality_score += 3; reasons.append("Three Black Crows")
                 elif direction == "long" and "THREE_WHITE_SOLDIERS" in candles:
-                    quality_score += 3
-                    reasons.append("Three White Soldiers")
+                    quality_score += 3; reasons.append("Three White Soldiers")
 
-            # --- Penalty ---
-            # Penalty neu MTF neutral (chi 2 TF aligned)
-            if mtf_direction == "neutral" or mtf_direction != direction:
-                quality_score -= 5
-                reasons.append("MTF neutral (canh bao)")
+            # --- PENALTIES (can doi) ---
+            # MTF nguoc direction = BAD
+            if mtf_direction != "neutral" and mtf_direction != direction:
+                quality_score -= 10; reasons.append("MTF nguoc trend")
+            elif mtf_direction != direction:
+                quality_score -= 3
 
-            # Penalty neu RSI gan extreme
+            # HTF nguoc direction = VERY BAD
+            if htf_direction != "neutral" and htf_direction != direction:
+                quality_score -= 15; reasons.append("HTF nguoc trend")
+
+            # RSI overbought cho short / oversold cho long
             if direction == "long" and rsi > 70:
+                quality_score -= 8
+            elif direction == "long" and rsi > 65:
+                quality_score -= 3
+            elif direction == "short" and rsi < 30:
+                quality_score -= 8
+            elif direction == "short" and rsi < 35:
+                quality_score -= 3
+
+            # Stoch overbought cho short / oversold cho long
+            if direction == "long" and stoch_k > 80:
+                quality_score -= 8
+            elif direction == "long" and stoch_k > 70:
+                quality_score -= 3
+            elif direction == "short" and stoch_k < 20:
+                quality_score -= 8
+            elif direction == "short" and stoch_k < 30:
+                quality_score -= 3
+
+            # ADX weak
+            if not adx_vals or all(a < 20 for a in adx_vals):
                 quality_score -= 5
-            if direction == "short" and rsi < 30:
-                quality_score -= 5
+
+            # Regime nguoc direction
+            if direction == "long" and regime == "trending_down":
+                quality_score -= 8
+            elif direction == "short" and regime == "trending_up":
+                quality_score -= 8
+
+            quality_score = max(quality_score, 0)
 
             # --- Rating ---
             if quality_score >= 100:
