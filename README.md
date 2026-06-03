@@ -55,3 +55,4 @@ Access at: `http://localhost:5000` or your Railway URL
 - Binance Futures API
 - Pandas + NumPy
 - Telegram Bot API
+"# futures-bot" 
