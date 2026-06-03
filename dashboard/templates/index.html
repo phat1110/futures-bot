@@ -390,6 +390,25 @@
         .trend-badge.down { background: rgba(248, 81, 73, 0.15); color: #f85149; }
         .trend-badge.sideway { background: rgba(210, 153, 34, 0.15); color: #d29922; }
 
+        .search-input {
+            padding: 6px 12px;
+            border: 1px solid #30363d;
+            background: #21262d;
+            color: #c9d1d9;
+            border-radius: 16px;
+            font-size: 13px;
+            outline: none;
+            width: 180px;
+            transition: all 0.3s;
+        }
+        .search-input:focus {
+            border-color: #58a6ff;
+            box-shadow: 0 0 0 2px rgba(88, 166, 255, 0.2);
+        }
+        .search-input::placeholder {
+            color: #8b949e;
+        }
+
         @media (max-width: 1200px) {
             .columns-container {
                 grid-template-columns: 1fr;
@@ -463,6 +482,26 @@
         <button class="filter-btn" onclick="filterSignals('active')">🔵 Active</button>
         <button class="filter-btn" onclick="filterSignals('tp_hit')">✅ TP Hit</button>
         <button class="filter-btn" onclick="filterSignals('sl_hit')">❌ SL Hit</button>
+        <div class="filter-separator"></div>
+        <input type="text" id="search-input" placeholder="🔍 Tìm symbol..." oninput="filterSignals(currentFilter)" class="search-input">
+        <div class="filter-separator"></div>
+        <button class="filter-btn" onclick="findBestSignals()" style="background: linear-gradient(135deg, #3fb950, #2ea043); border-color: #3fb950; font-weight: bold;">
+            🎯 Tìm Signal Tốt
+        </button>
+    </div>
+
+    <!-- Signal Finder Panel -->
+    <div id="signal-finder-panel" style="display: none; padding: 15px 25px; background: #161b22; border-bottom: 1px solid #30363d;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+            <h3 style="color: #58a6ff; font-size: 18px;">🎯 Tín Hiệu Đẹp Để Vào</h3>
+            <button onclick="closeSignalFinder()" style="background: #21262d; border: 1px solid #30363d; color: #c9d1d9; padding: 5px 15px; border-radius: 6px; cursor: pointer;">✕ Đóng</button>
+        </div>
+        <div id="signal-finder-content">
+            <div style="text-align: center; padding: 20px; color: #8b949e;">
+                <div style="font-size: 24px; margin-bottom: 10px;">⏳</div>
+                <p>Đang quét tín hiệu...</p>
+            </div>
+        </div>
     </div>
 
     <div class="columns-container">
@@ -560,7 +599,9 @@
 
         function applyFilter(list) {
             let filtered = [...list];
-            if (currentFilter === 'long') filtered = filtered.filter(s => (s.signal || s).direction === 'long');
+            if (currentFilter === 'all') {
+                filtered = filtered.filter(s => !s.status || s.status === 'active' || s.status === '' || s.status === 'N/A');
+            } else if (currentFilter === 'long') filtered = filtered.filter(s => (s.signal || s).direction === 'long');
             else if (currentFilter === 'short') filtered = filtered.filter(s => (s.signal || s).direction === 'short');
             else if (currentFilter === 'PLATINUM') filtered = filtered.filter(s => (s.signal || s).strength === 'PLATINUM');
             else if (currentFilter === 'GOLD') filtered = filtered.filter(s => (s.signal || s).strength === 'GOLD');
@@ -568,6 +609,10 @@
             else if (currentFilter === 'active') filtered = filtered.filter(s => (s.status || 'active') === 'active');
             else if (currentFilter === 'tp_hit') filtered = filtered.filter(s => s.status && s.status.includes('tp'));
             else if (currentFilter === 'sl_hit') filtered = filtered.filter(s => s.status === 'sl_hit');
+            const searchText = document.getElementById('search-input').value.trim().toUpperCase();
+            if (searchText) {
+                filtered = filtered.filter(s => ((s.signal || s).symbol || '').toUpperCase().includes(searchText));
+            }
             return filtered;
         }
 
@@ -759,6 +804,142 @@
 
         fetchSignals();
         setInterval(fetchSignals, 30000);
+
+        // Signal Finder Functions
+        function findBestSignals() {
+            const panel = document.getElementById('signal-finder-panel');
+            const content = document.getElementById('signal-finder-content');
+            
+            panel.style.display = 'block';
+            content.innerHTML = `
+                <div style="text-align: center; padding: 20px; color: #8b949e;">
+                    <div style="font-size: 24px; margin-bottom: 10px;">⏳</div>
+                    <p>Đang quét tín hiệu...</p>
+                </div>
+            `;
+            
+            fetch('/api/find_signals')
+                .then(r => r.json())
+                .then(data => {
+                    if (data.error) {
+                        content.innerHTML = `
+                            <div style="text-align: center; padding: 20px; color: #f85149;">
+                                <div style="font-size: 24px; margin-bottom: 10px;">❌</div>
+                                <p>Lỗi: ${data.error}</p>
+                            </div>
+                        `;
+                        return;
+                    }
+                    
+                    if (data.best_signals && data.best_signals.length > 0) {
+                        let html = '<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 15px;">';
+                        
+                        data.best_signals.forEach((sig, i) => {
+                            const isLong = sig.direction === 'LONG';
+                            const dirColor = isLong ? '#3fb950' : '#f85149';
+                            const dirEmoji = isLong ? '🟢' : '🔴';
+                            const ratingEmoji = sig.rating_emoji || (sig.strength === 'GOLD' ? '🥇' : sig.strength === 'SILVER' ? '🥈' : '🥉');
+                            const ratingText = sig.rating_text || sig.strength || 'N/A';
+                            const priority = sig.priority || (i + 1);
+                            const qualityScore = sig.quality_score || sig.score;
+                            
+                            const priorityColors = {1: '#FFD700', 2: '#C0C0C0', 3: '#CD7F32'};
+                            const priorityColor = priorityColors[priority] || '#8b949e';
+                            
+                            const reasons = sig.reasons || [];
+                            const reasonsHtml = reasons.length > 0 
+                                ? '<div style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px;">' + reasons.map(r => '<span style="background: #30363d; color: #8b949e; padding: 2px 6px; border-radius: 4px; font-size: 10px;">' + r + '</span>').join('') + '</div>'
+                                : '';
+                            
+                            html += `
+                                <div style="background: #21262d; border-radius: 10px; padding: 15px; border: 1px solid #30363d; border-left: 4px solid ${dirColor}; position: relative;">
+                                    <div style="position: absolute; top: 8px; right: 8px; background: ${priorityColor}22; color: ${priorityColor}; width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 14px; border: 2px solid ${priorityColor};">
+                                        #${priority}
+                                    </div>
+                                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                                        <div style="font-size: 18px; font-weight: bold;">${sig.symbol}</div>
+                                        <div style="display: flex; gap: 6px;">
+                                            <span style="background: ${dirColor}22; color: ${dirColor}; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: bold;">
+                                                ${dirEmoji} ${sig.direction}
+                                            </span>
+                                            <span style="background: #d2992222; color: #d29922; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: bold;">
+                                                ${ratingEmoji} ${ratingText}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    
+                                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; font-size: 13px;">
+                                        <div><span style="color: #8b949e;">Score:</span> <span style="color: #58a6ff; font-weight: bold;">${sig.score}</span> <span style="color: #d29922;">(Q: ${qualityScore})</span></div>
+                                        <div><span style="color: #8b949e;">Type:</span> <span>${sig.signal_type}</span></div>
+                                        <div><span style="color: #8b949e;">Consensus:</span> <span style="color: #3fb950;">${sig.consensus_pct}%</span></div>
+                                        <div><span style="color: #8b949e;">R:R:</span> <span>1:${sig.rr_ratio}</span></div>
+                                        <div><span style="color: #8b949e;">RSI:</span> <span>${typeof sig.rsi === 'number' ? sig.rsi.toFixed(1) : 'N/A'}</span></div>
+                                        <div><span style="color: #8b949e;">ADX:</span> <span>${typeof sig.adx === 'number' ? sig.adx.toFixed(1) : 'N/A'}</span></div>
+                                        ${sig.htf_adx ? '<div><span style="color: #8b949e;">HTF ADX:</span> <span>' + sig.htf_adx + '</span></div>' : ''}
+                                        ${sig.funding_rate ? '<div><span style="color: #8b949e;">Funding:</span> <span>' + (sig.funding_rate * 100).toFixed(4) + '%</span></div>' : ''}
+                                    </div>
+                                    
+                                    <div style="background: #0d1117; border-radius: 8px; padding: 10px; margin-bottom: 10px;">
+                                        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr; gap: 4px; text-align: center; font-size: 11px;">
+                                            <div>
+                                                <div style="color: #8b949e;">Entry</div>
+                                                <div style="color: #58a6ff; font-weight: bold;">$${formatNum(sig.entry)}</div>
+                                            </div>
+                                            <div>
+                                                <div style="color: #8b949e;">SL</div>
+                                                <div style="color: #f85149; font-weight: bold;">$${formatNum(sig.sl)}</div>
+                                            </div>
+                                            <div>
+                                                <div style="color: #8b949e;">TP1</div>
+                                                <div style="color: #3fb950; font-weight: bold;">$${formatNum(sig.tp1)}</div>
+                                            </div>
+                                            <div>
+                                                <div style="color: #8b949e;">TP2</div>
+                                                <div style="color: #3fb950; font-weight: bold;">$${formatNum(sig.tp2)}</div>
+                                            </div>
+                                            <div>
+                                                <div style="color: #8b949e;">TP3</div>
+                                                <div style="color: #3fb950; font-weight: bold;">$${formatNum(sig.tp3)}</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    
+                                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #8b949e; margin-bottom: 4px;">
+                                        <span>Leverage: <span style="color: #d29922; font-weight: bold;">${sig.leverage}x</span></span>
+                                        <span>Regime: ${sig.regime}</span>
+                                        <span>Multi-TF: ${sig.multi_tf_aligned ? '✅' : '❌'}</span>
+                                    </div>
+                                    ${reasonsHtml}
+                                </div>
+                            `;
+                        });
+                        
+                        html += '</div>';
+                        content.innerHTML = html;
+                    } else {
+                        content.innerHTML = `
+                            <div style="text-align: center; padding: 30px; color: #8b949e;">
+                                <div style="font-size: 48px; margin-bottom: 15px;">😴</div>
+                                <p style="font-size: 16px; margin-bottom: 10px;">Không có signal tốt để vào</p>
+                                <p style="font-size: 13px;">Thị trường sideway hoặc chưa có trend rõ ràng</p>
+                                <p style="font-size: 13px; margin-top: 5px;">Đã quét ${data.total_signals || 0} signals, tìm thấy ${data.filtered_signals || 0} ứng viên</p>
+                            </div>
+                        `;
+                    }
+                })
+                .catch(err => {
+                    content.innerHTML = `
+                        <div style="text-align: center; padding: 20px; color: #f85149;">
+                            <div style="font-size: 24px; margin-bottom: 10px;">❌</div>
+                            <p>Lỗi kết nối: ${err.message}</p>
+                        </div>
+                    `;
+                });
+        }
+        
+        function closeSignalFinder() {
+            document.getElementById('signal-finder-panel').style.display = 'none';
+        }
     </script>
 </body>
 </html>

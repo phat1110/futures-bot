@@ -47,6 +47,110 @@ signals_store = []
 HISTORY_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "signals_history.json")
 
 
+def calc_quality_score(sig, risk):
+    """Tinh quality_score cho moi signal (giong logic find_signals)"""
+    score = sig.get("score", 0)
+    direction = sig.get("direction", "")
+    consensus = sig.get("consensus_pct", 0)
+    regime = sig.get("regime", {}).get("regime", "unknown")
+    rr = risk.get("rr_ratio", 0)
+    funding = sig.get("funding_rate", 0) or 0
+    long_count = sig.get("long_count", 0)
+    short_count = sig.get("short_count", 0)
+
+    htf = sig.get("htf", {})
+    mtf = sig.get("mtf", {})
+    ltf = sig.get("ltf", {})
+    htf_d = htf.get("direction", "neutral")
+    mtf_d = mtf.get("direction", "neutral")
+    ltf_d = ltf.get("direction", "neutral")
+    htf_adx = htf.get("adx", 0)
+    mtf_adx = mtf.get("adx", 0)
+    adx = ltf.get("adx", 0)
+    rsi = ltf.get("rsi", 50)
+
+    qs = score
+
+    # Consensus
+    if consensus >= 85: qs += 20
+    elif consensus >= 80: qs += 15
+    elif consensus >= 75: qs += 10
+    elif consensus >= 70: qs += 5
+
+    # 3 TF
+    if htf_d == direction and mtf_d == direction and ltf_d == direction:
+        qs += 20
+    elif (htf_d == direction and mtf_d == direction) or (htf_d == direction and ltf_d == direction) or (mtf_d == direction and ltf_d == direction):
+        qs += 10
+
+    # ADX
+    adx_vals = [a for a in [htf_adx, mtf_adx, adx] if a > 0]
+    strong_adx = sum(1 for a in adx_vals if a >= 30)
+    vstrong = sum(1 for a in adx_vals if a >= 45)
+    if vstrong >= 2: qs += 15
+    elif strong_adx >= 2: qs += 10
+    elif strong_adx >= 1: qs += 5
+
+    # R:R
+    if rr >= 3.0: qs += 10
+    elif rr >= 2.5: qs += 5
+
+    # Regime
+    if direction == "long" and regime == "trending_up": qs += 10
+    elif direction == "short" and regime == "trending_down": qs += 10
+
+    # Funding
+    if direction == "short" and funding < 0: qs += 5
+    elif direction == "long" and funding > 0: qs += 5
+
+    # Indicators
+    aligned = max(long_count, short_count)
+    if aligned >= 9: qs += 12
+    elif aligned >= 8: qs += 8
+    elif aligned >= 7: qs += 5
+
+    # EMA
+    ema = ltf.get("ema", {})
+    if isinstance(ema, dict):
+        if direction == "long" and ema.get("ema_9", 0) > ema.get("ema_21", 0) > ema.get("ema_50", 0):
+            qs += 5
+        elif direction == "short" and ema.get("ema_9", 0) < ema.get("ema_21", 0) < ema.get("ema_50", 0):
+            qs += 5
+
+    # Structure
+    struct = ltf.get("structure", {})
+    if isinstance(struct, dict):
+        if direction == "short" and struct.get("bos_bearish"): qs += 5
+        elif direction == "long" and struct.get("bos_bullish"): qs += 5
+        if direction == "short" and struct.get("trend") == "downtrend": qs += 3
+        elif direction == "long" and struct.get("trend") == "uptrend": qs += 3
+
+    # Candles
+    candles = ltf.get("candlestick", [])
+    if isinstance(candles, list):
+        if direction == "short" and "THREE_BLACK_CROWS" in candles: qs += 3
+        elif direction == "long" and "THREE_WHITE_SOLDIERS" in candles: qs += 3
+
+    # Penalties
+    if mtf_d != direction: qs -= 5
+    if direction == "long" and rsi > 70: qs -= 5
+    if direction == "short" and rsi < 30: qs -= 5
+
+    return qs
+
+
+def get_quality_rating(qs):
+    """Chuyen quality_score sang rating"""
+    if qs >= 100:
+        return "PLATINUM", "\U0001f48e"
+    elif qs >= 85:
+        return "GOLD", "\U0001f947"
+    elif qs >= 70:
+        return "SILVER", "\U0001f948"
+    else:
+        return "BRONZE", "\U0001f949"
+
+
 def load_signals_from_file():
     """Load signals tu file JSON"""
     try:
@@ -62,17 +166,22 @@ def load_signals_from_file():
                 sig = item.get("signal", item)
                 risk = item.get("risk", {})
 
+                # Tinh quality_score va rating moi
+                qs = calc_quality_score(sig, risk)
+                rating_text, rating_emoji = get_quality_rating(qs)
+
                 # Tao entry cho dashboard voi day du fields
                 entry = {
                     "signal": {
                         "symbol": sig.get("symbol", ""),
                         "direction": sig.get("direction", ""),
-                        "strength": sig.get("strength", "WEAK"),
+                        "strength": rating_text,
                         "score": sig.get("score", 0),
+                        "quality_score": qs,
                         "trade_type": sig.get("trade_type", ""),
                         "entry_price": sig.get("entry_price", risk.get("entry", 0)),
                         "confidence": sig.get("confidence", 0),
-                        "rating": sig.get("rating", {"rank": sig.get("strength", "WEAK")}),
+                        "rating": {"rank": rating_text, "emoji": rating_emoji},
                         "regime": sig.get("regime", {}),
                         "leverage_info": sig.get("leverage_info", {}),
                         "multi_tf_aligned": sig.get("multi_tf_aligned", False),
@@ -85,6 +194,7 @@ def load_signals_from_file():
                         "consensus_pct": sig.get("consensus_pct", 0),
                         "long_count": sig.get("long_count", 0),
                         "short_count": sig.get("short_count", 0),
+                        "signal_type": sig.get("signal_type", "unknown"),
                     },
                     "risk": {
                         "entry": risk.get("entry", sig.get("entry_price", 0)),
@@ -232,15 +342,17 @@ def get_stats():
             "platinum": 0, "gold": 0, "silver": 0, "bronze": 0,
         })
 
-    total = len(signals_store)
-    long_count = len([s for s in signals_store if s.get("signal", {}).get("direction") == "long"])
-    short_count = len([s for s in signals_store if s.get("signal", {}).get("direction") == "short"])
+    # Only count active signals (not TP/SL hit)
+    active_signals = [s for s in signals_store if s.get("status", "active") in ("active", None, "", "N/A")]
+    total = len(active_signals)
+    long_count = len([s for s in active_signals if s.get("signal", {}).get("direction") == "long"])
+    short_count = len([s for s in active_signals if s.get("signal", {}).get("direction") == "short"])
 
-    # Rating counts
-    platinum = len([s for s in signals_store if s.get("signal", {}).get("strength") == "PLATINUM"])
-    gold = len([s for s in signals_store if s.get("signal", {}).get("strength") == "GOLD"])
-    silver = len([s for s in signals_store if s.get("signal", {}).get("strength") == "SILVER"])
-    bronze = len([s for s in signals_store if s.get("signal", {}).get("strength") == "BRONZE"])
+    # Rating counts (active only)
+    platinum = len([s for s in active_signals if s.get("signal", {}).get("strength") == "PLATINUM"])
+    gold = len([s for s in active_signals if s.get("signal", {}).get("strength") == "GOLD"])
+    silver = len([s for s in active_signals if s.get("signal", {}).get("strength") == "SILVER"])
+    bronze = len([s for s in active_signals if s.get("signal", {}).get("strength") == "BRONZE"])
 
     # TP/SL hits
     tp1_hits = 0
@@ -320,6 +432,284 @@ def add_signal():
             signals_store.pop(0)
         socketio.emit("new_signal", data)
     return jsonify({"status": "ok"})
+
+
+@app.route("/api/find_signals")
+def find_signals():
+    """API tim signal TOT NHAT - loc ky chi lay 2-3 signal xuat sac nhat"""
+    try:
+        best_signals = []
+        for item in signals_store:
+            status = item.get("status", "active")
+            if status not in ("active", None, "", "N/A"):
+                continue
+
+            sig = item.get("signal", {})
+            risk = item.get("risk", {})
+
+            score = sig.get("score", 0)
+            direction = sig.get("direction", "")
+            consensus = sig.get("consensus_pct", 0)
+            multi_tf = sig.get("multi_tf_aligned", False)
+            rsi = sig.get("ltf", {}).get("rsi", 50)
+            adx = sig.get("ltf", {}).get("adx", 0)
+            stoch_k = sig.get("ltf", {}).get("stoch", {}).get("k", 50) if isinstance(sig.get("ltf", {}).get("stoch"), dict) else 50
+            regime = sig.get("regime", {}).get("regime", "unknown")
+            signal_type = sig.get("signal_type", "unknown")
+            rr = risk.get("rr_ratio", 0)
+            long_count = sig.get("long_count", 0)
+            short_count = sig.get("short_count", 0)
+            funding = sig.get("funding_rate", 0)
+            if funding is None:
+                funding = 0
+
+            htf = sig.get("htf", {})
+            mtf = sig.get("mtf", {})
+            ltf = sig.get("ltf", {})
+            htf_adx = htf.get("adx", 0)
+            mtf_adx = mtf.get("adx", 0)
+            htf_direction = htf.get("direction", "neutral")
+            mtf_direction = mtf.get("direction", "neutral")
+            ltf_direction = ltf.get("direction", "neutral")
+
+            # ========== FILTER CO BAN (BAT BUOC) ==========
+
+            # 1. Multi-TF aligned - BAT BUOC
+            if not multi_tf:
+                continue
+
+            # 2. Score >= 50 (toi thieu co quality)
+            if score < 50:
+                continue
+
+            # 3. Consensus >= 70%
+            if consensus < 70:
+                continue
+
+            # 4. ADX >= 25 tren LTF
+            if adx < 25:
+                continue
+
+            # 5. Regime alignment - KHONG nguoc trend
+            if direction == "long" and regime in ("trending_down", "sideway"):
+                continue
+            if direction == "short" and regime in ("trending_up", "sideway"):
+                continue
+
+            # 6. RSI hop ly (khong overbought/oversold cuc doan)
+            if direction == "long" and rsi > 78:
+                continue
+            if direction == "short" and rsi < 22:
+                continue
+
+            # 7. Stochastic khong overbought/oversold
+            if direction == "long" and stoch_k > 85:
+                continue
+            if direction == "short" and stoch_k < 15:
+                continue
+
+            # 8. HTF khong nguoc trend
+            if htf_direction != "neutral" and htf_direction != direction:
+                continue
+
+            # ========== TINH DIEM CHAT LUONG ==========
+            quality_score = score
+            reasons = []
+
+            # --- Consensus bonus ---
+            if consensus >= 85:
+                quality_score += 20
+                reasons.append("Consensus cuc cao")
+            elif consensus >= 80:
+                quality_score += 15
+                reasons.append("Consensus rat cao")
+            elif consensus >= 75:
+                quality_score += 10
+                reasons.append("Consensus cao")
+            elif consensus >= 70:
+                quality_score += 5
+                reasons.append("Consensus on dinh")
+
+            # --- Multi-TF bonus ---
+            all_same = (htf_direction == direction and mtf_direction == direction and ltf_direction == direction)
+            two_same = (htf_direction == direction and mtf_direction == direction) or \
+                       (htf_direction == direction and ltf_direction == direction) or \
+                       (mtf_direction == direction and ltf_direction == direction)
+            if all_same:
+                quality_score += 20
+                reasons.append("3 TF dong thuan")
+            elif two_same:
+                quality_score += 10
+                reasons.append("2 TF dong thuan")
+
+            # --- ADX bonus (nhieu TF) ---
+            strong_adx_count = sum(1 for a in [htf_adx, mtf_adx, adx] if a >= 30)
+            very_strong_adx = sum(1 for a in [htf_adx, mtf_adx, adx] if a >= 45)
+            if very_strong_adx >= 2:
+                quality_score += 15
+                reasons.append("ADX cuc manh (2+ TF)")
+            elif strong_adx_count >= 2:
+                quality_score += 10
+                reasons.append("ADX manh (2+ TF)")
+            elif strong_adx_count >= 1:
+                quality_score += 5
+                reasons.append("ADX manh")
+
+            # --- R:R bonus ---
+            if rr >= 3.0:
+                quality_score += 10
+                reasons.append("R:R cao")
+            elif rr >= 2.5:
+                quality_score += 5
+                reasons.append("R:R tot")
+
+            # --- Regime alignment bonus ---
+            if direction == "long" and regime == "trending_up":
+                quality_score += 10
+                reasons.append("Uptrend")
+            elif direction == "short" and regime == "trending_down":
+                quality_score += 10
+                reasons.append("Downtrend")
+
+            # --- Funding rate bonus ---
+            if direction == "short" and funding < 0:
+                quality_score += 5
+                reasons.append("Funding thuan SHORT")
+            elif direction == "long" and funding > 0:
+                quality_score += 5
+                reasons.append("Funding thuan LONG")
+            elif direction == "short" and funding > 0.0005:
+                quality_score += 3
+                reasons.append("Funding cao (SHORT co the)")
+
+            # --- Indicator count bonus ---
+            aligned = max(long_count, short_count)
+            if aligned >= 9:
+                quality_score += 12
+                reasons.append(f"{aligned} indicators dong thuan")
+            elif aligned >= 8:
+                quality_score += 8
+                reasons.append(f"{aligned} indicators")
+            elif aligned >= 7:
+                quality_score += 5
+                reasons.append(f"{aligned} indicators")
+
+            # --- EMA alignment bonus ---
+            ema_data = ltf.get("ema", {})
+            if isinstance(ema_data, dict):
+                if direction == "long" and ema_data.get("ema_9", 0) > ema_data.get("ema_21", 0) > ema_data.get("ema_50", 0):
+                    quality_score += 5
+                    reasons.append("EMA Bullish aligned")
+                elif direction == "short" and ema_data.get("ema_9", 0) < ema_data.get("ema_21", 0) < ema_data.get("ema_50", 0):
+                    quality_score += 5
+                    reasons.append("EMA Bearish aligned")
+
+            # --- Structure bonus ---
+            structure = ltf.get("structure", {})
+            if isinstance(structure, dict):
+                if direction == "short" and structure.get("bos_bearish"):
+                    quality_score += 5
+                    reasons.append("BOS Bearish")
+                elif direction == "long" and structure.get("bos_bullish"):
+                    quality_score += 5
+                    reasons.append("BOS Bullish")
+                if direction == "short" and structure.get("trend") == "downtrend":
+                    quality_score += 3
+                elif direction == "long" and structure.get("trend") == "uptrend":
+                    quality_score += 3
+
+            # --- Candlestick bonus ---
+            candles = ltf.get("candlestick", [])
+            if isinstance(candles, list):
+                if direction == "short" and "THREE_BLACK_CROWS" in candles:
+                    quality_score += 3
+                    reasons.append("Three Black Crows")
+                elif direction == "long" and "THREE_WHITE_SOLDIERS" in candles:
+                    quality_score += 3
+                    reasons.append("Three White Soldiers")
+
+            # --- Penalty ---
+            # Penalty neu MTF neutral (chi 2 TF aligned)
+            if mtf_direction == "neutral" or mtf_direction != direction:
+                quality_score -= 5
+                reasons.append("MTF neutral (canh bao)")
+
+            # Penalty neu RSI gan extreme
+            if direction == "long" and rsi > 70:
+                quality_score -= 5
+            if direction == "short" and rsi < 30:
+                quality_score -= 5
+
+            # --- Rating ---
+            if quality_score >= 100:
+                rating_text = "PLATINUM"
+                rating_emoji = "💎"
+            elif quality_score >= 85:
+                rating_text = "GOLD"
+                rating_emoji = "🥇"
+            elif quality_score >= 70:
+                rating_text = "SILVER"
+                rating_emoji = "🥈"
+            else:
+                rating_text = "BRONZE"
+                rating_emoji = "🥉"
+
+            best_signals.append({
+                "symbol": sig.get("symbol", ""),
+                "direction": direction.upper(),
+                "score": score,
+                "quality_score": quality_score,
+                "strength": sig.get("strength", ""),
+                "signal_type": signal_type,
+                "entry": risk.get("entry", 0),
+                "sl": risk.get("sl", 0),
+                "sl_pct": risk.get("sl_pct", 0),
+                "tp1": risk.get("tps", [{}])[0].get("price", 0) if risk.get("tps") else 0,
+                "tp2": risk.get("tps", [{}])[1].get("price", 0) if len(risk.get("tps", [])) > 1 else 0,
+                "tp3": risk.get("tps", [{}])[2].get("price", 0) if len(risk.get("tps", [])) > 2 else 0,
+                "tp4": risk.get("tps", [{}])[3].get("price", 0) if len(risk.get("tps", [])) > 3 else 0,
+                "tp5": risk.get("tps", [{}])[4].get("price", 0) if len(risk.get("tps", [])) > 4 else 0,
+                "rr_ratio": rr,
+                "leverage": risk.get("leverage", 1),
+                "consensus_pct": consensus,
+                "multi_tf_aligned": multi_tf,
+                "regime": regime,
+                "rsi": round(rsi, 1) if isinstance(rsi, float) else rsi,
+                "adx": round(adx, 1) if isinstance(adx, float) else adx,
+                "htf_adx": round(htf_adx, 1) if isinstance(htf_adx, float) else htf_adx,
+                "mtf_adx": round(mtf_adx, 1) if isinstance(mtf_adx, float) else mtf_adx,
+                "funding_rate": round(funding, 6) if isinstance(funding, float) else funding,
+                "long_count": long_count,
+                "short_count": short_count,
+                "reasons": reasons,
+                "rating_text": rating_text,
+                "rating_emoji": rating_emoji,
+                "timestamp": item.get("timestamp", ""),
+            })
+
+        # Sort by quality_score DESC
+        best_signals.sort(key=lambda x: x["quality_score"], reverse=True)
+
+        # Gan priority (thu tu uu tien)
+        for i, sig in enumerate(best_signals):
+            sig["priority"] = i + 1
+
+        # Chi lay TOP 3
+        top_signals = best_signals[:3]
+
+        result = {
+            "total_signals": len(signals_store),
+            "filtered_signals": len(best_signals),
+            "best_signals": top_signals,
+            "all_candidates": best_signals,
+            "message": f"Tim thay {len(best_signals)} signal tot, hien thi top {len(top_signals)}",
+            "timestamp": datetime.utcnow().isoformat(),
+        }
+
+        return jsonify(result)
+
+    except Exception as e:
+        return jsonify({"error": str(e), "best_signals": [], "all_candidates": []})
 
 
 def run_dashboard():
