@@ -141,12 +141,11 @@ def calc_quality_score(sig, risk):
 
     # === PENALTIES (can doi) ===
 
-    # MTF nguoc direction = BAD
-    if mtf_d != "neutral" and mtf_d != direction: qs -= 10
-    elif mtf_d != direction: qs -= 3
+    # MTF khong dong thuan = giam chat luong
+    if mtf_d != direction: qs -= 5
 
     # HTF nguoc direction = VERY BAD
-    if htf_d != "neutral" and htf_d != direction: qs -= 15
+    if htf_d != direction: qs -= 15
 
     # RSI overbought cho short / oversold cho long
     if direction == "long" and rsi > 70: qs -= 8
@@ -543,8 +542,10 @@ def find_signals():
             if htf_direction != "neutral" and htf_direction != direction:
                 continue
 
-            # 9. MTF khong nguoc trend (chi bo qua neutral)
-            if mtf_direction != "neutral" and mtf_direction != direction:
+            # 9. HTF + LTF phai dong thuan (MTF co the neutral)
+            if htf_direction != direction:
+                continue
+            if ltf_direction != direction:
                 continue
 
             # ========== TINH DIEM CHAT LUONG (STRICT) ==========
@@ -644,14 +645,12 @@ def find_signals():
                     quality_score += 3; reasons.append("Three White Soldiers")
 
             # --- PENALTIES (can doi) ---
-            # MTF nguoc direction = BAD
-            if mtf_direction != "neutral" and mtf_direction != direction:
-                quality_score -= 10; reasons.append("MTF nguoc trend")
-            elif mtf_direction != direction:
-                quality_score -= 3
+            # MTF khong dong thuan = giam chat luong
+            if mtf_direction != direction:
+                quality_score -= 5; reasons.append("MTF khong dong thuan")
 
             # HTF nguoc direction = VERY BAD
-            if htf_direction != "neutral" and htf_direction != direction:
+            if htf_direction != direction:
                 quality_score -= 15; reasons.append("HTF nguoc trend")
 
             # RSI overbought cho short / oversold cho long
